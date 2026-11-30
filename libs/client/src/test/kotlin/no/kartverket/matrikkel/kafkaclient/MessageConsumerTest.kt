@@ -17,13 +17,16 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.QueueDispatcher
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 
 class MessageConsumerTest {
-    private val server = MockWebServer()
+    private val server = MockWebServer().apply {
+        dispatcher = QueueDispatcher().apply { setFailFast(true) }
+    }
     private val clientConfig = MessageConsumer.Config(
         server = Url(server.url("/").toString()),
         topic = "test-topic",
@@ -202,9 +205,8 @@ class MessageConsumerTest {
         val consumer = MessageConsumer.Impl(config = clientConfig)
 
         consumer.poll()
-        consumer.close()
-
         assertThat(server.requestCount).isEqualTo(5)
+        consumer.close()
     }
 
     @Test
@@ -336,5 +338,34 @@ class MessageConsumerTest {
         val (_, lockedSeek, retriedSeek) = server.takeRequests(3)
         assertThat(lockedSeek.responseBody<SeekRequest>().leaseToken).isEqualTo("test-lease-token")
         assertThat(retriedSeek.responseBody<SeekRequest>().leaseToken).isNull()
+    }
+
+    @Test
+    fun `close releases the held lease`(): Unit = runBlocking {
+        server.enqueueCborResponse(pollResponse)
+        server.enqueueCborResponse(ReleaseResponse())
+        server.start()
+
+        val consumer = MessageConsumer.Impl(config = clientConfig)
+        consumer.poll()
+        consumer.close()
+
+        val releaseRequest = server.takeRequests(2).last()
+        assertThat(releaseRequest.path).isEqualTo("/topics/test-topic/release")
+        assertThat(releaseRequest.responseBody<ReleaseRequest>().leaseToken).isEqualTo("test-lease-token")
+        assertThat(consumer.leaseToken).isNull()
+    }
+
+    @Test
+    fun `close does not fail if release fails`(): Unit = runBlocking {
+        server.enqueueCborResponse(pollResponse)
+        server.enqueueCborResponse(ErrorResponse("TEST-01", "Something was wrong"), code = 403)
+        server.start()
+
+        val consumer = MessageConsumer.Impl(config = clientConfig)
+        consumer.poll()
+        consumer.close()
+
+        assertThat(server.requestCount).isEqualTo(2)
     }
 }

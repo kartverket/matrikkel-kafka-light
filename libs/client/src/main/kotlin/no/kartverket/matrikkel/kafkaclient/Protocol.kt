@@ -105,6 +105,14 @@ data class HeartbeatResponse(
 )
 
 @Serializable
+data class ReleaseRequest(
+    val leaseToken: String,
+)
+
+@Serializable
+class ReleaseResponse
+
+@Serializable
 data class MetadataResponse(
     val topic: String,
     val identity: String,

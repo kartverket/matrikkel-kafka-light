@@ -6,6 +6,8 @@ import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.io.Closeable
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -37,6 +39,8 @@ interface MessageConsumer<TKey, TValue> : Closeable {
     suspend fun seekOrThrow(sequence: Long)
     suspend fun heartbeat()
     suspend fun heartbeatOrThrow()
+    suspend fun release()
+    suspend fun releaseOrThrow()
     suspend fun metadata(): MetadataResponse
 
     class LockedTopicException(message: String) : RuntimeException(message)
@@ -215,6 +219,36 @@ interface MessageConsumer<TKey, TValue> : Closeable {
             this.leaseToken = heartbeat.leaseToken
         }
 
+        override suspend fun release() {
+            try {
+                releaseOrThrow()
+            } catch (_: LockedTopicException) {
+                return
+            }
+        }
+
+        @Throws(LockedTopicException::class)
+        override suspend fun releaseOrThrow() {
+            val token = this.leaseToken ?: return
+
+            try {
+                client.postCBOR(
+                    operation = "release",
+                    body = ReleaseRequest(leaseToken = token)
+                )
+            } catch (e: KafkaClientException) {
+                when (e.status) {
+                    HttpStatusCode.Locked -> {
+                        this.leaseToken = null
+                        throw LockedTopicException("Could not release. Lease is no longer held by this consumer")
+                    }
+                    else -> throw e
+                }
+            }
+
+            this.leaseToken = null
+        }
+
         override suspend fun metadata(): MetadataResponse {
             return client.get {
                 url.takeFrom(config.server).appendPathSegments("topics", config.topic, "metadata")
@@ -226,7 +260,16 @@ interface MessageConsumer<TKey, TValue> : Closeable {
         }
 
         override fun close() {
-            client.close()
+            try {
+                if (leaseToken != null) {
+                    runBlocking {
+                        withTimeout(config.timeout) { release() }
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                client.close()
+            }
         }
 
         private suspend inline fun <reified T> HttpClient.postCBOR(

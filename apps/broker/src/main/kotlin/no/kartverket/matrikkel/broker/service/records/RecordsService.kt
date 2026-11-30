@@ -32,6 +32,7 @@ object Records {
         suspend fun commit(ctx: Ctx, request: CommitRequest): Result<CommitResponse>
         suspend fun seek(ctx: Ctx, request: SeekRequest): Result<SeekResponse>
         suspend fun heartbeat(ctx: Ctx, request: HeartbeatRequest): Result<HeartbeatResponse>
+        suspend fun release(ctx: Ctx, request: ReleaseRequest): Result<ReleaseResponse>
     }
 
     val PublishLock = object : DbMutex.LockScope {
@@ -130,6 +131,20 @@ object Records {
                 dataSource.withTransaction {
                     withLease(ctx.topic, request.leaseToken) { lease ->
                         HeartbeatResponse(leaseToken = lease.token)
+                    }
+                }
+            }
+        }
+
+        override suspend fun release(
+            ctx: Service.Ctx,
+            request: ReleaseRequest
+        ): Result<ReleaseResponse> {
+            return runCatching {
+                dataSource.withTransaction {
+                    withLease(ctx.topic, request.leaseToken) { lease ->
+                        LeaseRepository.releaseLease(lease)
+                        ReleaseResponse()
                     }
                 }
             }

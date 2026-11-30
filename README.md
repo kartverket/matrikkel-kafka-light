@@ -211,6 +211,11 @@ while (true) {
 }
 ```
 
+#### Releasing the lease
+
+`close()` releases the lease held by the consumer, so another instance (e.g. the replacement pod during a rolling deploy) can acquire it, or seek, immediately instead of waiting for the lease to expire.
+Releasing is best effort: if it fails, the lease expires after `leaseTime`. The lease can also be released explicitly with `release()`/`releaseOrThrow()`.
+
 ## Cleanup / compaction
 Topics can opt in to cleanup with `Topic.deletionPolicy` and `Topic.compactionPolicy`. The default is empty, so nothing is deleted.
 

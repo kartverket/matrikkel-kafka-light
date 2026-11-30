@@ -154,6 +154,27 @@ fun Route.topicRoutes(
                     }
                 )
             }
+
+            post("release") {
+                val topic = call.topicParam()
+                val identity = call.serviceIdentity()
+                val correlationId = Uuid.parseOrNull(call.request.headers[HttpHeaders.XCorrelationId] ?: "")
+
+                call.respondResult(
+                    when {
+                        !topic.acl.canConsume(identity) -> forbidden()
+                        correlationId == null -> badRequest("invalid_request", "Missing or invalid ${HttpHeaders.XCorrelationId} header")
+                        else -> recordsService.release(
+                            ctx = Records.Service.Ctx(
+                                topic = topic,
+                                identity = identity,
+                                correlationId = correlationId,
+                            ),
+                            request = call.receive(),
+                        )
+                    }
+                )
+            }
         }
     }
 }
