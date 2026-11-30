@@ -75,6 +75,27 @@ class IntegrationTest : WithDatabase {
     }
 
     @Test
+    fun `consumer can rewind with its own lease on first use of a consumer group`() {
+        runIntegrationTest { producerFactory, consumerFactory ->
+            val producer = producerFactory("p1", "first-topic")
+            val consumer = consumerFactory("c1", "first-topic")
+
+            producer.sendSync(ProducerRecord(key = "record-1", value = "content-1"))
+            producer.sendSync(ProducerRecord(key = "record-2", value = "content-2"))
+
+            consumer.pollOrThrow()
+            consumer.commitSyncOrThrow()
+            consumer.seekOrThrow(0L)
+            val records = consumer.pollOrThrow()
+
+            producer.close()
+            consumer.close()
+
+            assertThat(records.records.map { it.value }).isEqualTo(listOf("content-1", "content-2"))
+        }
+    }
+
+    @Test
     fun `throughput test (10k records in two topics)`() {
         val messagesPerClient = 10_000
         val producerIds = listOf("p1" to "first-topic", "p2" to "second-topic")

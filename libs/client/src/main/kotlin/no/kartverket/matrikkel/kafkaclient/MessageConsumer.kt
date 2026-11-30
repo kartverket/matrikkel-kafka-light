@@ -162,21 +162,28 @@ interface MessageConsumer<TKey, TValue> : Closeable {
 
         @Throws(LockedTopicException::class)
         override suspend fun seekOrThrow(sequence: Long) {
-            try {
+            val token = this.leaseToken
+            val response = try {
                 client.postCBOR(
                     operation = "seek",
                     body = SeekRequest(
                         consumerGroup = config.consumerGroup,
-                        sequence = sequence
+                        sequence = sequence,
+                        leaseToken = token,
                     )
                 )
             } catch (e: KafkaClientException) {
                 when (e.status) {
-                    HttpStatusCode.Locked -> throw LockedTopicException("Could not seek. Topic is locked by another consumer")
+                    HttpStatusCode.Locked -> {
+                        // The lease is lost, drop it so the next seek is done without a lease
+                        if (token != null) this.leaseToken = null
+                        throw LockedTopicException("Could not seek. Topic is locked by another consumer")
+                    }
                     else -> throw e
                 }
             }
 
+            this.leaseToken = response.body<SeekResponse>().leaseToken ?: this.leaseToken
             this.lastDeliveredSequence = sequence
         }
 

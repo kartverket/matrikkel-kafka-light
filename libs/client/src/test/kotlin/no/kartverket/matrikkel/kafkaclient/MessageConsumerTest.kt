@@ -301,6 +301,40 @@ class MessageConsumerTest {
 
         assertThat(body.consumerGroup).isEqualTo("test-group")
         assertThat(body.sequence).isEqualTo(13L)
+        assertThat(body.leaseToken).isNull()
+    }
 
+    @Test
+    fun `seek uses current lease token and updates it`(): Unit = runBlocking {
+        server.enqueueCborResponse(pollResponse)
+        server.enqueueCborResponse(SeekResponse("updated-lease-token"))
+        server.start()
+
+        val consumer = MessageConsumer.Impl(config = clientConfig)
+        consumer.poll()
+        consumer.seekOrThrow(0L)
+
+        val body = server.takeRequests(2).last().responseBody<SeekRequest>()
+        assertThat(body.leaseToken).isEqualTo("test-lease-token")
+        assertThat(consumer.leaseToken).isEqualTo("updated-lease-token")
+        assertThat(consumer.lastDeliveredSequence).isEqualTo(0L)
+    }
+
+    @Test
+    fun `seek drops lease token when locked so the next seek is done without it`(): Unit = runBlocking {
+        server.enqueueCborResponse(pollResponse)
+        server.enqueueCborResponse(ErrorResponse("locked", "Could not find lease"), code = HttpStatusCode.Locked.value)
+        server.enqueueCborResponse(SeekResponse())
+        server.start()
+
+        val consumer = MessageConsumer.Impl(config = clientConfig)
+        consumer.poll()
+        assertFailure { consumer.seekOrThrow(0L) }.isInstanceOf<MessageConsumer.LockedTopicException>()
+        assertThat(consumer.leaseToken).isNull()
+        consumer.seekOrThrow(0L)
+
+        val (_, lockedSeek, retriedSeek) = server.takeRequests(3)
+        assertThat(lockedSeek.responseBody<SeekRequest>().leaseToken).isEqualTo("test-lease-token")
+        assertThat(retriedSeek.responseBody<SeekRequest>().leaseToken).isNull()
     }
 }

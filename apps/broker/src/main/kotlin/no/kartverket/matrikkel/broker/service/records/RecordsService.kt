@@ -102,11 +102,22 @@ object Records {
             return runCatching {
                 dataSource.withTransaction {
                     require(request.sequence >= 0L) { "Cannot seek to any offset lower than 0" }
-                    requireNoActiveLease(ctx.topic, request.consumerGroup)
-                    requireSequenceNotAheadOfTopic(ctx.topic, request.sequence)
 
-                    OffsetRepository.setOffset(ctx.topic, request.consumerGroup, request.sequence)
-                    SeekResponse()
+                    val leaseToken = request.leaseToken
+                    if (leaseToken == null) {
+                        requireNoActiveLease(ctx.topic, request.consumerGroup)
+                        requireSequenceNotAheadOfTopic(ctx.topic, request.sequence)
+
+                        OffsetRepository.setOffset(ctx.topic, request.consumerGroup, request.sequence)
+                        SeekResponse()
+                    } else {
+                        withLease(ctx.topic, leaseToken) { lease ->
+                            requireSequenceNotAheadOfTopic(ctx.topic, request.sequence)
+
+                            OffsetRepository.setOffset(ctx.topic, lease.consumerGroup, request.sequence)
+                            SeekResponse(leaseToken = lease.token)
+                        }
+                    }
                 }
             }
         }

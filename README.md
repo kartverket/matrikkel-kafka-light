@@ -189,6 +189,28 @@ sequenceDiagram
     S-->>C1: 423 Locked
 ```
 
+#### Seeking
+
+`seek(sequence)` moves the committed offset of the consumer group, so the next `poll` returns records with `sequence > sequence`.
+
+* If the consumer holds a lease (it has polled), the seek is done within that lease, the same way only the partition owner can seek in Kafka.
+  If the lease is no longer valid the broker responds with `423 Locked`, and the consumer drops its lease token.
+* If the consumer does not hold a lease, the seek is only allowed when no other instance holds an active lease for the consumer group. Otherwise the broker responds with `423 Locked`.
+
+E.g. to read the whole topic on startup, also on first use of a consumer group:
+
+```kotlin
+consumer.pollOrThrow()   // Acquires the lease, and creates the offset on first use
+consumer.seekOrThrow(0)  // Rewinds within our own lease
+
+while (true) {
+    val records = consumer.pollOrThrow().records
+    if (records.isEmpty()) break
+    records.forEach { println("Got record ${it.key} (${it.sequence}): ${it.value}") }
+    consumer.commitSyncOrThrow()
+}
+```
+
 ## Cleanup / compaction
 Topics can opt in to cleanup with `Topic.deletionPolicy` and `Topic.compactionPolicy`. The default is empty, so nothing is deleted.
 
