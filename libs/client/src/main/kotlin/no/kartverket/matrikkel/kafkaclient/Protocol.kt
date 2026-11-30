@@ -86,10 +86,13 @@ data class CommitResponse(
 data class SeekRequest(
     val consumerGroup: String,
     val sequence: Long,
+    val leaseToken: String? = null,
 )
 
 @Serializable
-class SeekResponse
+data class SeekResponse(
+    val leaseToken: String? = null,
+)
 
 @Serializable
 data class HeartbeatRequest(
@@ -100,6 +103,14 @@ data class HeartbeatRequest(
 data class HeartbeatResponse(
     val leaseToken: String
 )
+
+@Serializable
+data class ReleaseRequest(
+    val leaseToken: String,
+)
+
+@Serializable
+class ReleaseResponse
 
 @Serializable
 data class MetadataResponse(

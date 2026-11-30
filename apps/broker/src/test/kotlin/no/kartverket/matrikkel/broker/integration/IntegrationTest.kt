@@ -7,6 +7,7 @@ import assertk.assertions.each
 import assertk.assertions.hasMessage
 import assertk.assertions.hasSize
 import assertk.assertions.isEqualTo
+import assertk.assertions.isInstanceOf
 import assertk.assertions.isLessThan
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
@@ -71,6 +72,50 @@ class IntegrationTest : WithDatabase {
 
             assertThat(records.records).hasSize(1)
             assertThat(records.records.first().value).isEqualTo("content-1")
+        }
+    }
+
+    @Test
+    fun `consumer can rewind with its own lease on first use of a consumer group`() {
+        runIntegrationTest { producerFactory, consumerFactory ->
+            val producer = producerFactory("p1", "first-topic")
+            val consumer = consumerFactory("c1", "first-topic")
+
+            producer.sendSync(ProducerRecord(key = "record-1", value = "content-1"))
+            producer.sendSync(ProducerRecord(key = "record-2", value = "content-2"))
+
+            consumer.pollOrThrow()
+            consumer.commitSyncOrThrow()
+            consumer.seekOrThrow(0L)
+            val records = consumer.pollOrThrow()
+
+            producer.close()
+            consumer.close()
+
+            assertThat(records.records.map { it.value }).isEqualTo(listOf("content-1", "content-2"))
+        }
+    }
+
+    @Test
+    fun `closing a consumer releases its lease for the next instance`() {
+        runIntegrationTest { producerFactory, consumerFactory ->
+            val producer = producerFactory("p1", "first-topic")
+            val oldInstance = consumerFactory("c1", "first-topic")
+            val newInstance = consumerFactory("c2", "first-topic")
+
+            producer.sendSync(ProducerRecord(key = "record-1", value = "content-1"))
+
+            oldInstance.pollOrThrow()
+            assertFailure { newInstance.pollOrThrow() }.isInstanceOf<MessageConsumer.LockedTopicException>()
+            oldInstance.close()
+
+            newInstance.seekOrThrow(0L)
+            val records = newInstance.pollOrThrow()
+
+            producer.close()
+            newInstance.close()
+
+            assertThat(records.records.map { it.value }).isEqualTo(listOf("content-1"))
         }
     }
 

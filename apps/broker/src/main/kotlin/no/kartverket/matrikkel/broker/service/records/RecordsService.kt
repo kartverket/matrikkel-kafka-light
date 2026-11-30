@@ -32,6 +32,7 @@ object Records {
         suspend fun commit(ctx: Ctx, request: CommitRequest): Result<CommitResponse>
         suspend fun seek(ctx: Ctx, request: SeekRequest): Result<SeekResponse>
         suspend fun heartbeat(ctx: Ctx, request: HeartbeatRequest): Result<HeartbeatResponse>
+        suspend fun release(ctx: Ctx, request: ReleaseRequest): Result<ReleaseResponse>
     }
 
     val PublishLock = object : DbMutex.LockScope {
@@ -102,11 +103,22 @@ object Records {
             return runCatching {
                 dataSource.withTransaction {
                     require(request.sequence >= 0L) { "Cannot seek to any offset lower than 0" }
-                    requireNoActiveLease(ctx.topic, request.consumerGroup)
-                    requireSequenceNotAheadOfTopic(ctx.topic, request.sequence)
 
-                    OffsetRepository.setOffset(ctx.topic, request.consumerGroup, request.sequence)
-                    SeekResponse()
+                    val leaseToken = request.leaseToken
+                    if (leaseToken == null) {
+                        requireNoActiveLease(ctx.topic, request.consumerGroup)
+                        requireSequenceNotAheadOfTopic(ctx.topic, request.sequence)
+
+                        OffsetRepository.setOffset(ctx.topic, request.consumerGroup, request.sequence)
+                        SeekResponse()
+                    } else {
+                        withLease(ctx.topic, leaseToken) { lease ->
+                            requireSequenceNotAheadOfTopic(ctx.topic, request.sequence)
+
+                            OffsetRepository.setOffset(ctx.topic, lease.consumerGroup, request.sequence)
+                            SeekResponse(leaseToken = lease.token)
+                        }
+                    }
                 }
             }
         }
@@ -119,6 +131,20 @@ object Records {
                 dataSource.withTransaction {
                     withLease(ctx.topic, request.leaseToken) { lease ->
                         HeartbeatResponse(leaseToken = lease.token)
+                    }
+                }
+            }
+        }
+
+        override suspend fun release(
+            ctx: Service.Ctx,
+            request: ReleaseRequest
+        ): Result<ReleaseResponse> {
+            return runCatching {
+                dataSource.withTransaction {
+                    withLease(ctx.topic, request.leaseToken) { lease ->
+                        LeaseRepository.releaseLease(lease)
+                        ReleaseResponse()
                     }
                 }
             }

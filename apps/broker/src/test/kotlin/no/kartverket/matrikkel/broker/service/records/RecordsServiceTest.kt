@@ -8,6 +8,7 @@ import assertk.assertions.isEqualTo
 import assertk.assertions.isFailure
 import assertk.assertions.isLessThan
 import assertk.assertions.isNotEmpty
+import assertk.assertions.isNotEqualTo
 import assertk.assertions.isSuccess
 import assertk.assertions.messageContains
 import assertk.assertions.prop
@@ -28,10 +29,13 @@ import no.kartverket.matrikkel.broker.service.records.RecordsRepository.currentH
 import no.kartverket.matrikkel.kafkaclient.CommitRequest
 import no.kartverket.matrikkel.kafkaclient.InitialOffsetPolicy
 import no.kartverket.matrikkel.kafkaclient.PollRequest
+import no.kartverket.matrikkel.kafkaclient.PollResponse
 import no.kartverket.matrikkel.kafkaclient.PublishRecord
 import no.kartverket.matrikkel.kafkaclient.PublishRequest
 import no.kartverket.matrikkel.kafkaclient.PublishResponse
+import no.kartverket.matrikkel.kafkaclient.ReleaseRequest
 import no.kartverket.matrikkel.kafkaclient.SeekRequest
+import no.kartverket.matrikkel.kafkaclient.SeekResponse
 import no.kartverket.no.kartverket.matrikkel.broker.service.records.TestUtils.createLease
 import no.kartverket.no.kartverket.matrikkel.broker.service.records.TestUtils.releaseLease
 import no.kartverket.no.kartverket.matrikkel.broker.testutils.WithDatabase
@@ -282,6 +286,82 @@ class RecordsServiceTest : WithDatabase {
             }
         }
         assertThat(offset).isEqualTo(0)
+    }
+
+    @Test
+    fun `seek with lease token should update the offset while the lease is held`(): Unit = runBlocking {
+        val service = Records.ServiceImpl(dataSource())
+        val ctx = Records.Service.Ctx(topic, identity, Uuid.random())
+
+        service.publish(ctx, publishRequest)
+        val poll = service.poll(ctx, pollRequest).getOrThrow()
+        service.commit(ctx, CommitRequest(poll.leaseToken, 1L)).getOrThrow()
+
+        val result = service.seek(ctx, SeekRequest(consumerGroup, 0L, poll.leaseToken))
+
+        assertThat(result).isSuccess()
+            .prop(SeekResponse::leaseToken).isEqualTo(poll.leaseToken)
+        val repoll = service.poll(ctx, pollRequest).getOrThrow()
+        assertThat(repoll.records.map { it.sequence }).isEqualTo(listOf(1L))
+    }
+
+    @Test
+    fun `seek with lease token should work on first use of a consumer group`(): Unit = runBlocking {
+        val service = Records.ServiceImpl(dataSource())
+        val ctx = Records.Service.Ctx(topic, identity, Uuid.random())
+
+        service.publish(ctx, publishRequest)
+        val poll = service.poll(ctx, pollRequest.copy(initialOffsetPolicy = InitialOffsetPolicy.LATEST)).getOrThrow()
+        assertThat(poll.records).isEmpty()
+
+        val result = service.seek(ctx, SeekRequest(consumerGroup, 0L, poll.leaseToken))
+
+        assertThat(result).isSuccess()
+        val repoll = service.poll(ctx, pollRequest).getOrThrow()
+        assertThat(repoll.records.map { it.sequence }).isEqualTo(listOf(1L))
+    }
+
+    @Test
+    fun `seek should fail with an unknown lease token`(): Unit = runBlocking {
+        val service = Records.ServiceImpl(dataSource())
+        val ctx = Records.Service.Ctx(topic, identity, Uuid.random())
+
+        service.poll(ctx, pollRequest).getOrThrow()
+        val result = service.seek(ctx, SeekRequest(consumerGroup, 0L, "unknown-token"))
+
+        assertThat(result).isFailure()
+            .messageContains("Could not find lease")
+    }
+
+    @Test
+    fun `release should let another instance acquire the lease and seek immediately`(): Unit = runBlocking {
+        val service = Records.ServiceImpl(dataSource())
+        val ctx = Records.Service.Ctx(topic, identity, Uuid.random())
+        val otherInstance = pollRequest.copy(instanceId = "other-instance")
+
+        val poll = service.poll(ctx, pollRequest).getOrThrow()
+        assertThat(service.poll(ctx, otherInstance)).isFailure()
+        assertThat(service.seek(ctx, SeekRequest(consumerGroup, 0L))).isFailure()
+
+        val result = service.release(ctx, ReleaseRequest(poll.leaseToken))
+
+        assertThat(result).isSuccess()
+        assertThat(service.seek(ctx, SeekRequest(consumerGroup, 0L))).isSuccess()
+        assertThat(service.poll(ctx, otherInstance)).isSuccess()
+            .prop(PollResponse::leaseToken).isNotEqualTo(poll.leaseToken)
+        assertThat(service.commit(ctx, CommitRequest(poll.leaseToken, 0L))).isFailure()
+            .messageContains("Could not find lease")
+    }
+
+    @Test
+    fun `release should fail with an unknown lease token`(): Unit = runBlocking {
+        val service = Records.ServiceImpl(dataSource())
+        val ctx = Records.Service.Ctx(topic, identity, Uuid.random())
+
+        val result = service.release(ctx, ReleaseRequest("unknown-token"))
+
+        assertThat(result).isFailure()
+            .messageContains("Could not find lease")
     }
 
 
