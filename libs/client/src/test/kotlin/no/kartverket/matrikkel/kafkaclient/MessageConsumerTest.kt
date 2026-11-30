@@ -72,6 +72,7 @@ class MessageConsumerTest {
         assertThat(request.getHeader(HttpHeaders.XCorrelationId)).isEqualTo("test-correlation-id")
         assertThat(request.getHeader(HttpHeaders.Accept)).isEqualTo("application/cbor")
         assertThat(request.getHeader(HttpHeaders.ContentType)).isEqualTo("application/cbor")
+        assertThat(request.getHeader(HttpHeaders.UserAgent)).isEqualTo("kafka-light-client/$PROTOCOL_VERSION")
     }
 
     @Test

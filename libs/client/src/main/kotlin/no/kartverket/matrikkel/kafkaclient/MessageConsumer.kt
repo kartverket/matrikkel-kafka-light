@@ -212,6 +212,7 @@ interface MessageConsumer<TKey, TValue> : Closeable {
             return client.get {
                 url.takeFrom(config.server).appendPathSegments("topics", config.topic, "metadata")
                 header(HttpHeaders.XCorrelationId, config.correlationIdProvider())
+                header(HttpHeaders.UserAgent, USER_AGENT)
                 accept(ContentType.Application.Cbor)
                 contentType(ContentType.Application.Cbor)
             }.body()
@@ -229,6 +230,7 @@ interface MessageConsumer<TKey, TValue> : Closeable {
                 url.takeFrom(config.server)
                     .appendPathSegments("topics", config.topic, operation)
                 header(HttpHeaders.XCorrelationId, config.correlationIdProvider())
+                header(HttpHeaders.UserAgent, USER_AGENT)
                 accept(ContentType.Application.Cbor)
                 contentType(ContentType.Application.Cbor)
                 setBody(body)

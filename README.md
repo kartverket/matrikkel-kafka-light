@@ -209,6 +209,15 @@ Every `cleanup.interval` (default 10 minutes) the broker cleans each topic with 
 
 Metrics: `records_deleted{topic,policy="compact"|"delete"}` (counter)
 
+## Client protocol version
+The client sends `User-Agent: kafka-light-client/<PROTOCOL_VERSION>` on every request.
+`PROTOCOL_VERSION` (in [Protocol.kt](libs/client/src/main/kotlin/no/kartverket/matrikkel/kafkaclient/Protocol.kt)) is the version of the wire protocol,
+not the artifact version, and is only bumped when the client-broker API changes.
+
+It is informational only and never enforced. The broker logs the `User-Agent` as-is in `UserAgent` (`unknown` if missing),
+and counts requests in `client_requests_total{user_agent}`, which can be used to see whether outdated clients are still in use.
+Only values matching `kafka-light-client/<number>` are used as label; anything else is reported as `unknown`.
+
 ## Running locally
 Starting the broker locally is done by running [RunLocally](apps/broker/src/test/kotlin/no/kartverket/matrikkel/broker/RunLocally.kt).
 It supports two modes (decided by which `.env` file it loads);
