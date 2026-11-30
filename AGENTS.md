@@ -47,6 +47,7 @@ This file guides coding agents working in `matrikkel-kafka-light`.
 
 * Start with `TopicRoutes.kt` and `RecordsService.kt`.
 * Update `Protocol.kt` and client behavior when the wire contract changes.
+* Bump `PROTOCOL_VERSION` in `Protocol.kt` when the wire contract changes (not for dependency or artifact-only changes).
 * Check both broker and client tests.
 * Update `README.md` if externally visible behavior changes.
 
