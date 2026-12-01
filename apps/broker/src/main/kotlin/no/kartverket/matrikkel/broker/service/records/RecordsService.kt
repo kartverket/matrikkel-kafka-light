@@ -36,7 +36,6 @@ object Records {
     }
 
     val PublishLock = object : DbMutex.LockScope {
-        // Also used by the `drop_topic` sql-function (V1_4__drop-topic.sql)
         override val seed: Long = 1231231L
     }
 

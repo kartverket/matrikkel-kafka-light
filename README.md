@@ -237,22 +237,21 @@ Every `cleanup.interval` (default 10 minutes) the broker cleans each topic with 
 Metrics: `records_deleted{topic,policy="compact"|"delete"}` (counter)
 
 ## Dropping a topic
-Everything stored for a topic (records, consumer offsets and consumer leases) can be deleted with the `drop_topic` sql-function
-(created in [V1_4__drop-topic.sql](apps/broker/src/main/resources/db/migration/V1_4__drop-topic.sql)):
+Everything stored for a topic lives in three tables: `records`, `consumer_offsets` and `consumer_leases`.
+To drop a topic, stop its producers and consumers, then delete from all three in one transaction (e.g. with `psql` as the admin user):
 
 ```sql
-select * from drop_topic('MY_TOPIC');
--- deleted_records | deleted_consumer_offsets | deleted_consumer_leases
+begin;
+delete from records          where topic = 'MY_TOPIC';
+delete from consumer_offsets where topic = 'MY_TOPIC';
+delete from consumer_leases  where topic = 'MY_TOPIC';
+commit;
 ```
 
-Only the owner of the function (the admin user, `DB_ADMIN_USERNAME`, which runs the migrations) and superusers can execute it; the broker's `DB_USER` cannot.
-
-It is intended for two cases only, and is **not** a way to clean up or reset a topic in normal operation (use cleanup policies or seek for that):
+This is intended for two cases only, and is **not** a way to clean up or reset a topic in normal operation (use cleanup policies or seek for that):
 - **Removing a topic:** clean up what is left in the database after the topic is removed from `TopicCatalog`.
 - **Rebuilding a topic:** empty it so that all data can be published again from scratch (e.g. a full reload in a test environment).
 
-It runs in a single transaction and takes the same lock as publishing, so in-flight publishes to the topic finish before (or start after) the delete.
-The function only touches the database, so stop the topic's producers and consumers first.
 The next publish starts the topic again at sequence 1, and consumers get a new offset based on their `InitialOffsetPolicy`.
 Consumers still holding a lease will get `423 Locked` on their next commit/heartbeat since the lease is gone.
 
