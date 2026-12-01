@@ -11,6 +11,8 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import javax.sql.DataSource
 import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 import kotlin.time.toJavaInstant
 
@@ -35,11 +37,13 @@ object Cleanup {
         private val dataSource: DataSource,
         private val batchSize: Int = 1000,
         private val clock: Clock = Clock.System,
+        private val batchTimeout: Duration = 5.minutes,
     ) : Service {
         private val log = LoggerFactory.getLogger(Cleanup::class.java)
 
         init {
             require(batchSize > 0) { "batchSize must be positive" }
+            require(batchTimeout.isPositive()) { "batchTimeout must be positive" }
         }
 
         override suspend fun cleanup(topic: Topic): Result {
@@ -70,16 +74,39 @@ object Cleanup {
             return result
         }
 
-        /** Runs batches, each in its own transaction holding only the cleanup lock, until a batch is not full. */
+        /**
+         * Runs batches, each in its own transaction holding only the cleanup lock, until a batch is not full.
+         *
+         * Never waits for the cleanup lock: if another transaction (e.g. another broker instance) is already
+         * cleaning the topic, this run stops and leaves the work to that one. Each batch is bounded by
+         * [batchTimeout], so a slow batch fails and is retried on the next scheduled run instead of running
+         * indefinitely.
+         */
         private suspend fun deleteInBatches(topic: Topic, batch: context(TransactionalSession) (TransactionalSession) -> Int): Int {
             var total = 0
             while (true) {
                 val deleted = dataSource.withTransaction { tx ->
-                    DbMutex.withLock(CleanupLock, topic.name) { batch(tx) }
+                    if (!DbMutex.tryLock(CleanupLock, topic.name)) return@withTransaction null
+                    setStatementTimeout(tx)
+                    batch(tx)
+                }
+
+                if (deleted == null) {
+                    log.warn("Cleanup topic={} skipped: cleanup already running elsewhere", topic.name)
+                    return total
                 }
                 total += deleted
                 if (deleted < batchSize) return total
             }
+        }
+
+        private fun setStatementTimeout(tx: TransactionalSession) {
+            tx.run(
+                queryOf(
+                    "select set_config('statement_timeout', :timeout, true)",
+                    mapOf("timeout" to "${batchTimeout.inWholeMilliseconds}ms"),
+                ).asExecute
+            )
         }
 
         context(_: TransactionalSession)
