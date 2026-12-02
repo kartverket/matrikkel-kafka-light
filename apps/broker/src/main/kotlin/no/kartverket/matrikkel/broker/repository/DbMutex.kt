@@ -23,6 +23,19 @@ object DbMutex {
     }
 
     context(tx: TransactionalSession)
+    fun tryLock(scope: LockScope, name: String): Boolean {
+        val query = queryOf(
+            "select pg_try_advisory_xact_lock(hashtextextended(:name, :seed)) as acquired",
+            mapOf(
+                "name" to name,
+                "seed" to scope.seed
+            )
+        ).map { it.boolean("acquired") }.asSingle
+
+        return tx.run(query) ?: false
+    }
+
+    context(tx: TransactionalSession)
     fun <T> withLock(scope: LockScope, name: String, block: context(DbLockAcquired) () -> T): T {
         lock(scope, name)
         return with(DbLockAcquired()) {
