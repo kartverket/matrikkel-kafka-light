@@ -236,6 +236,25 @@ Every `cleanup.interval` (default 10 minutes) the broker cleans each topic with 
 
 Metrics: `records_deleted{topic,policy="compact"|"delete"}` (counter)
 
+## Dropping a topic
+Everything stored for a topic lives in three tables: `records`, `consumer_offsets` and `consumer_leases`.
+To drop a topic, stop its producers and consumers, then delete from all three in one transaction (e.g. with `psql` as the admin user):
+
+```sql
+begin;
+delete from records          where topic = 'MY_TOPIC';
+delete from consumer_offsets where topic = 'MY_TOPIC';
+delete from consumer_leases  where topic = 'MY_TOPIC';
+commit;
+```
+
+This is intended for two cases only, and is **not** a way to clean up or reset a topic in normal operation (use cleanup policies or seek for that):
+- **Removing a topic:** clean up what is left in the database after the topic is removed from `TopicCatalog`.
+- **Rebuilding a topic:** empty it so that all data can be published again from scratch (e.g. a full reload in a test environment).
+
+The next publish starts the topic again at sequence 1, and consumers get a new offset based on their `InitialOffsetPolicy`.
+Consumers still holding a lease will get `423 Locked` on their next commit/heartbeat since the lease is gone.
+
 ## Client protocol version
 The client sends `User-Agent: kafka-light-client/<PROTOCOL_VERSION>` on every request.
 `PROTOCOL_VERSION` (in [Protocol.kt](libs/client/src/main/kotlin/no/kartverket/matrikkel/kafkaclient/Protocol.kt)) is the version of the wire protocol,
