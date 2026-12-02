@@ -10,6 +10,7 @@ import no.kartverket.matrikkel.broker.domain.TopicAccessControlList
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 class CleanupSchedulerTest {
 private fun topic(
@@ -29,7 +30,7 @@ private fun topic(
         override suspend fun cleanup(topic: Topic): Cleanup.Result {
             calls += topic.name
             if (topic.name == failOn) error("boom")
-            return Cleanup.Result(topic.name, 0, 0)
+            return Cleanup.Result(topic.name, 1.seconds, 0, 0)
         }
     }
 

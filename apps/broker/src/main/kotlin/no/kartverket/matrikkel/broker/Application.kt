@@ -43,7 +43,7 @@ fun runApplication(disableSecurity: Boolean = false) {
         config.database.userCredential,
     )
 
-    val cleanupMetrics = CleanupMetricsBinder(config.topicsCatalog.topics)
+    val cleanupMetrics = CleanupMetricsBinder()
     val clientMetrics = ClientMetricsBinder()
 
     KtorServer.create(factory = Netty, port = 8081) {
