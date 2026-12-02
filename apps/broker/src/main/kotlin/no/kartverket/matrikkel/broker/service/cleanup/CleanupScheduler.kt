@@ -23,14 +23,16 @@ class CleanupScheduler(
     fun start(scope: CoroutineScope): Job = scope.launch {
         while (scope.isActive) {
             for (topic in topics) {
-                try {
-                    onCleanup(service.cleanup(topic))
-                } catch (e: TimeoutCancellationException) {
-                    log.warn("Timed out waiting for cleanup job", e)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    log.error("Cleanup failed for topic {}", topic.name, e)
+                if (topic.hasCleanupPolicy()) {
+                    try {
+                        onCleanup(service.cleanup(topic))
+                    } catch (e: TimeoutCancellationException) {
+                        log.warn("Timed out waiting for cleanup job", e)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        log.error("Cleanup failed for topic {}", topic.name, e)
+                    }
                 }
             }
             delay(interval)

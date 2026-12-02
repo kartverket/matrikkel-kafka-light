@@ -14,6 +14,7 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
+import kotlin.time.measureTime
 import kotlin.time.toJavaInstant
 
 object Cleanup {
@@ -23,6 +24,7 @@ object Cleanup {
 
     data class Result(
         val topic: String,
+        val duration: Duration,
         val deletedByCompact: Int,
         val deletedByRetention: Int,
     ) {
@@ -54,23 +56,21 @@ object Cleanup {
             var deletedByCompact = 0
             var deletedByRetention = 0
 
-            if (delete != null) {
-                val cutoff = now - delete.retention
-                deletedByRetention = deleteInBatches(topic) { retentionBatch(it, topic, cutoff) }
-            }
-            if (compact != null) {
-                val cutoff = now - compact.minCompactionLag
-                val tombstoneCutoff = now - compact.tombstoneRetention
-                deletedByCompact = deleteInBatches(topic) { compactBatch(it, topic, cutoff, tombstoneCutoff) }
+            val duration = measureTime {
+                if (delete != null) {
+                    val cutoff = now - delete.retention
+                    deletedByRetention = deleteInBatches(topic) { retentionBatch(it, topic, cutoff) }
+                }
+                if (compact != null) {
+                    val cutoff = now - compact.minCompactionLag
+                    val tombstoneCutoff = now - compact.tombstoneRetention
+                    deletedByCompact = deleteInBatches(topic) { compactBatch(it, topic, cutoff, tombstoneCutoff) }
+                }
             }
 
-            val result = Result(topic.name, deletedByCompact, deletedByRetention)
-            if (result.totalDeleted > 0) {
-                log.info(
-                    "Cleanup topic={} deletedByCompact={} deletedByRetention={}",
-                    topic.name, deletedByCompact, deletedByRetention
-                )
-            }
+            val result = Result(topic.name, duration, deletedByCompact, deletedByRetention)
+            log.info("Cleanup complete: {}", result)
+
             return result
         }
 

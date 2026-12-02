@@ -11,6 +11,8 @@ import no.kartverket.matrikkel.broker.domain.TopicAccessControlList
 import no.kartverket.matrikkel.broker.service.cleanup.Cleanup
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 class CleanupMetricsBinderTest {
     private val acl = TopicAccessControlList(setOf("*"), setOf("*"))
@@ -31,8 +33,8 @@ class CleanupMetricsBinderTest {
 
     @Test
     fun `records counters per policy`() {
-        binder.record(Cleanup.Result("both", deletedByCompact = 1, deletedByRetention = 2))
-        binder.record(Cleanup.Result("both", deletedByCompact = 0, deletedByRetention = 0))
+        binder.record(Cleanup.Result("both", 1.seconds, deletedByCompact = 1, deletedByRetention = 2))
+        binder.record(Cleanup.Result("both", 1.minutes, deletedByCompact = 0, deletedByRetention = 0))
 
         assertThat(count("both", "compact")).isEqualTo(1.0)
         assertThat(count("both", "delete")).isEqualTo(2.0)
