@@ -281,7 +281,7 @@ class MessageConsumerTest {
         consumer.close()
 
         assertThat(consumer.uncommittedSequence).isNull()
-        assertThat(server.requestCount).isEqualTo(1)
+        assertThat(server.requestCount).isEqualTo(2)
     }
 
     @Test
@@ -336,7 +336,7 @@ class MessageConsumerTest {
         consumer.close()
 
         assertThat(consumer.uncommittedSequence).isNull()
-        assertThat(server.requestCount).isEqualTo(2)
+        assertThat(server.requestCount).isEqualTo(3)
     }
 
     @Test
@@ -376,7 +376,7 @@ class MessageConsumerTest {
 
         assertThat(body.consumerGroup).isEqualTo("test-group")
         assertThat(body.sequence).isEqualTo(13L)
-        assertThat(body.leaseToken).isNull()
+        assertThat(body.leaseToken).isEqualTo("test-lease-token")
     }
 
     @Test
