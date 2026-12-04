@@ -76,6 +76,26 @@ class IntegrationTest : WithDatabase {
     }
 
     @Test
+    fun `restarted consumer with no new records can commit without error`() {
+        runIntegrationTest { producerFactory, consumerFactory ->
+            val producer = producerFactory("p1", "first-topic")
+            producer.sendSync(ProducerRecord(key = "record-1", value = "content-1"))
+            producer.sendSync(ProducerRecord(key = "record-2", value = "content-2"))
+            producer.close()
+
+            consumerFactory("c1", "first-topic").use { consumer ->
+                assertThat(consumer.poll().records).hasSize(2)
+                consumer.commitSync()
+            }
+
+            consumerFactory("c1", "first-topic").use { restartedConsumer ->
+                assertThat(restartedConsumer.poll().records).hasSize(0)
+                restartedConsumer.commitSync()
+            }
+        }
+    }
+
+    @Test
     fun `consumer can rewind with its own lease on first use of a consumer group`() {
         runIntegrationTest { producerFactory, consumerFactory ->
             val producer = producerFactory("p1", "first-topic")
