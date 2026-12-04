@@ -151,6 +151,12 @@ object LeaseRepository {
         return LeaseStatus.Acquired(newLease)
     }
 
+    // Expires the lease instead of clearing the token, since tokens must be unique
+    context(tx: TransactionalSession, _: LeaseStatus.Acquired)
+    fun releaseLease(lease: Lease) {
+        updateLease(lease.copy(expiresAt = Instant.fromEpochMilliseconds(0)))
+    }
+
     context(tx: TransactionalSession)
     fun getLeaseForConsumerGroup(topic: Topic, consumerGroup: String): Lease? {
         @Language("SQL")

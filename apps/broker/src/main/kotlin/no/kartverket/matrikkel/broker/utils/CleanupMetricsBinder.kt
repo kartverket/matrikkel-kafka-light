@@ -1,41 +1,33 @@
 package no.kartverket.matrikkel.broker.utils
 
-import io.micrometer.core.instrument.Counter
-import io.micrometer.core.instrument.Gauge
 import io.micrometer.core.instrument.MeterRegistry
+import io.micrometer.core.instrument.Tag
+import io.micrometer.core.instrument.Tags
 import io.micrometer.core.instrument.binder.MeterBinder
-import no.kartverket.matrikkel.broker.domain.CleanupPolicy
-import no.kartverket.matrikkel.broker.domain.Topic
 import no.kartverket.matrikkel.broker.service.cleanup.Cleanup
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.toJavaDuration
 
-/** Registers cleanup meters per topic policy. Cleanup results are fed in through [record]. */
-class CleanupMetricsBinder(private val topics: Collection<Topic>) : MeterBinder {
-    private enum class Policy {
-        COMPACT, DELETE;
-
-        val tag = name.lowercase()
+class CleanupMetricsBinder : MeterBinder {
+    private fun topicTag(topic: String) = Tags.of("topic", topic)
+    object Policy {
+        val Compact = Tag.of("policy", "compact")
+        val Delete = Tag.of("policy", "delete")
     }
 
-    private val counters = ConcurrentHashMap<Pair<String, Policy>, Counter>()
+    private lateinit var registry: MeterRegistry
 
     override fun bindTo(registry: MeterRegistry) {
-        topics.forEach { topic ->
-            if (topic.compactionPolicy != null) {
-                counters[topic.name to Policy.COMPACT] = deletedCounter(registry, topic, Policy.COMPACT)
-            }
-            if (topic.deletionPolicy != null) {
-                counters[topic.name to Policy.DELETE] = deletedCounter(registry, topic, Policy.DELETE)
-            }
-        }
+        this.registry = registry
     }
 
-    private fun deletedCounter(registry: MeterRegistry, topic: Topic, policy: Policy) =
-        registry.counter("records_deleted", "topic", topic.name, "policy", policy.tag)
-
     fun record(result: Cleanup.Result) {
-        counters[result.topic to Policy.COMPACT]?.increment(result.deletedByCompact.toDouble())
-        counters[result.topic to Policy.DELETE]?.increment(result.deletedByRetention.toDouble())
+        registry.timer("cleanup_duration", topicTag(result.topic))
+            .record(result.duration.toJavaDuration())
+
+        registry.counter("records_deleted", topicTag(result.topic) + Policy.Compact)
+            .increment(result.deletedByCompact.toDouble())
+
+        registry.counter("records_deleted", topicTag(result.topic) + Policy.Delete)
+            .increment(result.deletedByRetention.toDouble())
     }
 }

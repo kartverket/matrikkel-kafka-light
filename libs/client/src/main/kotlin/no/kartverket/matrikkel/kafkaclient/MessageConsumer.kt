@@ -6,6 +6,8 @@ import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.io.Closeable
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -30,10 +32,18 @@ data class ConsumerRecord<TKey, TValue>(
 
 interface MessageConsumer<TKey, TValue> : Closeable {
     suspend fun poll(maxRecords: Int? = null, timeout: Duration? = null): ConsumerRecords<TKey, TValue>
+    suspend fun pollOrThrow(maxRecords: Int? = null, timeout: Duration? = null): ConsumerRecords<TKey, TValue>
     suspend fun commitSync()
+    suspend fun commitSyncOrThrow()
     suspend fun seek(sequence: Long)
+    suspend fun seekOrThrow(sequence: Long)
     suspend fun heartbeat()
+    suspend fun heartbeatOrThrow()
+    suspend fun release()
+    suspend fun releaseOrThrow()
     suspend fun metadata(): MetadataResponse
+
+    class LockedTopicException(message: String) : RuntimeException(message)
 
     data class Config<TKey, TValue>(
         val server: Url,
@@ -66,6 +76,19 @@ interface MessageConsumer<TKey, TValue> : Closeable {
             maxRecords: Int?,
             timeout: Duration?,
         ): ConsumerRecords<TKey, TValue> {
+            return try {
+                pollOrThrow(maxRecords, timeout)
+            } catch (_: LockedTopicException) {
+                delay(timeout ?: config.timeout)
+                return ConsumerRecords(topic = config.topic, records = emptyList())
+            }
+        }
+
+        @Throws(LockedTopicException::class)
+        override suspend fun pollOrThrow(
+            maxRecords: Int?,
+            timeout: Duration?,
+        ): ConsumerRecords<TKey, TValue> {
             val response = try {
                 client.postCBOR(
                     operation = "poll",
@@ -79,8 +102,7 @@ interface MessageConsumer<TKey, TValue> : Closeable {
             } catch (e: KafkaClientException) {
                 when (e.status) {
                     HttpStatusCode.Locked -> {
-                        delay(timeout ?: config.timeout)
-                        return ConsumerRecords(topic = config.topic, records = emptyList())
+                        throw LockedTopicException("Could not poll. Topic is locked by another consumer")
                     }
 
                     else -> throw e
@@ -102,10 +124,18 @@ interface MessageConsumer<TKey, TValue> : Closeable {
             this.uncommittedSequence = records.lastOrNull()?.sequence ?: this.uncommittedSequence
 
             return ConsumerRecords(topic = config.topic, records = records)
-
         }
 
         override suspend fun commitSync() {
+            return try {
+                commitSyncOrThrow()
+            } catch (_: LockedTopicException) {
+                return
+            }
+        }
+
+        @Throws(LockedTopicException::class)
+        override suspend fun commitSyncOrThrow() {
             val sequence = this.uncommittedSequence ?: return
             val token = this.leaseToken ?: return
 
@@ -119,7 +149,7 @@ interface MessageConsumer<TKey, TValue> : Closeable {
                 )
             } catch (e: KafkaClientException) {
                 when (e.status) {
-                    HttpStatusCode.Locked -> return
+                    HttpStatusCode.Locked -> throw LockedTopicException("Could not commit. Topic is locked by another consumer")
                     else -> throw e
                 }
             }
@@ -131,46 +161,118 @@ interface MessageConsumer<TKey, TValue> : Closeable {
 
         override suspend fun seek(sequence: Long) {
             try {
+                seekOrThrow(sequence)
+            } catch (_: LockedTopicException) {
+                return
+            }
+        }
+
+        @Throws(LockedTopicException::class)
+        override suspend fun seekOrThrow(sequence: Long) {
+            val token = this.leaseToken
+            val response = try {
                 client.postCBOR(
                     operation = "seek",
                     body = SeekRequest(
                         consumerGroup = config.consumerGroup,
-                        sequence = sequence
+                        sequence = sequence,
+                        leaseToken = token,
                     )
                 )
             } catch (e: KafkaClientException) {
                 when (e.status) {
-                    HttpStatusCode.Locked -> return
+                    HttpStatusCode.Locked -> {
+                        // The lease is lost, drop it so the next seek is done without a lease
+                        if (token != null) this.leaseToken = null
+                        throw LockedTopicException("Could not seek. Topic is locked by another consumer")
+                    }
                     else -> throw e
                 }
             }
 
+            this.leaseToken = response.body<SeekResponse>().leaseToken ?: this.leaseToken
             this.uncommittedSequence = null
         }
 
         override suspend fun heartbeat() {
+            try {
+                heartbeatOrThrow()
+            } catch (_: LockedTopicException) {
+                return
+            }
+        }
+
+        @Throws(LockedTopicException::class)
+        override suspend fun heartbeatOrThrow() {
             val token = this.leaseToken ?: return
 
-            val response = client.postCBOR(
-                operation = "heartbeat",
-                body = HeartbeatRequest(leaseToken = token)
-            )
+            val response = try {
+                client.postCBOR(
+                    operation = "heartbeat",
+                    body = HeartbeatRequest(leaseToken = token)
+                )
+            } catch (e: KafkaClientException) {
+                when (e.status) {
+                    HttpStatusCode.Locked -> throw LockedTopicException("Could not complete heartbeat. Topic is locked by another consumer")
+                    else -> throw e
+                }
+            }
             val heartbeat = response.body<HeartbeatResponse>()
 
             this.leaseToken = heartbeat.leaseToken
+        }
+
+        override suspend fun release() {
+            try {
+                releaseOrThrow()
+            } catch (_: LockedTopicException) {
+                return
+            }
+        }
+
+        @Throws(LockedTopicException::class)
+        override suspend fun releaseOrThrow() {
+            val token = this.leaseToken ?: return
+
+            try {
+                client.postCBOR(
+                    operation = "release",
+                    body = ReleaseRequest(leaseToken = token)
+                )
+            } catch (e: KafkaClientException) {
+                when (e.status) {
+                    HttpStatusCode.Locked -> {
+                        this.leaseToken = null
+                        throw LockedTopicException("Could not release. Lease is no longer held by this consumer")
+                    }
+                    else -> throw e
+                }
+            }
+
+            this.leaseToken = null
         }
 
         override suspend fun metadata(): MetadataResponse {
             return client.get {
                 url.takeFrom(config.server).appendPathSegments("topics", config.topic, "metadata")
                 header(HttpHeaders.XCorrelationId, config.correlationIdProvider())
+                header(HttpHeaders.UserAgent, USER_AGENT)
                 accept(ContentType.Application.Cbor)
                 contentType(ContentType.Application.Cbor)
             }.body()
         }
 
         override fun close() {
-            client.close()
+            try {
+                if (leaseToken != null) {
+                    runBlocking {
+                        withTimeout(config.timeout) { release() }
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                client.close()
+            }
         }
 
         private suspend inline fun <reified T> HttpClient.postCBOR(
@@ -181,6 +283,7 @@ interface MessageConsumer<TKey, TValue> : Closeable {
                 url.takeFrom(config.server)
                     .appendPathSegments("topics", config.topic, operation)
                 header(HttpHeaders.XCorrelationId, config.correlationIdProvider())
+                header(HttpHeaders.UserAgent, USER_AGENT)
                 accept(ContentType.Application.Cbor)
                 contentType(ContentType.Application.Cbor)
                 setBody(body)

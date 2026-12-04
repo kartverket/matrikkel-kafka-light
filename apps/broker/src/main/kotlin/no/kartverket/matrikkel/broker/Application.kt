@@ -25,7 +25,10 @@ import no.kartverket.matrikkel.broker.service.cleanup.Cleanup
 import no.kartverket.matrikkel.broker.service.cleanup.CleanupScheduler
 import no.kartverket.matrikkel.broker.service.records.Records
 import no.kartverket.matrikkel.broker.utils.CleanupMetricsBinder
+import no.kartverket.matrikkel.broker.utils.ClientMetrics
+import no.kartverket.matrikkel.broker.utils.ClientMetricsBinder
 import no.kartverket.matrikkel.broker.utils.TopicMetricsBinder
+import no.kartverket.matrikkel.broker.utils.userAgent
 import org.slf4j.LoggerFactory
 import kotlin.uuid.Uuid
 
@@ -40,17 +43,11 @@ fun runApplication(disableSecurity: Boolean = false) {
         config.database.userCredential,
     )
 
-    val cleanupMetrics = CleanupMetricsBinder(config.topicsCatalog.topics)
+    val cleanupMetrics = CleanupMetricsBinder()
+    val clientMetrics = ClientMetricsBinder()
 
     KtorServer.create(factory = Netty, port = 8081) {
         standardPlugins(config.version)
-
-        CleanupScheduler(
-            topics = config.topicsCatalog.topics,
-            service = Cleanup.ServiceImpl(dataSource, batchSize = config.cleanup.batchSize),
-            interval = config.cleanup.interval,
-            onCleanup = cleanupMetrics::record,
-        ).start(this)
 
         install(Authentication) {
             if (disableSecurity) {
@@ -66,7 +63,19 @@ fun runApplication(disableSecurity: Boolean = false) {
                 dataSource = dataSource,
             )
             meterBinders += cleanupMetrics
+            meterBinders += clientMetrics
         }
+
+        install(ClientMetrics) {
+            binder = clientMetrics
+        }
+
+        CleanupScheduler(
+            topics = config.topicsCatalog.topics,
+            service = Cleanup.ServiceImpl(dataSource, batchSize = config.cleanup.batchSize),
+            interval = config.cleanup.interval,
+            onCleanup = cleanupMetrics::record,
+        ).start(this)
 
         routing {
             staticResources("/internal/introspect", "static")
@@ -110,6 +119,7 @@ fun Application.standardPlugins(version: String) {
         mdc("UserId") {
             it.principal<JWTPrincipal>()?.subject ?: "Anonymous"
         }
+        mdc("UserAgent") { it.userAgent() }
     }
 
     install(Selftest.Plugin) {

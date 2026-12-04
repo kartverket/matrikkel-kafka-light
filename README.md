@@ -192,6 +192,33 @@ sequenceDiagram
     S-->>C1: 423 Locked
 ```
 
+#### Seeking
+
+`seek(sequence)` moves the committed offset of the consumer group, so the next `poll` returns records with `sequence > sequence`.
+
+* If the consumer holds a lease (it has polled), the seek is done within that lease, the same way only the partition owner can seek in Kafka.
+  If the lease is no longer valid the broker responds with `423 Locked`, and the consumer drops its lease token.
+* If the consumer does not hold a lease, the seek is only allowed when no other instance holds an active lease for the consumer group. Otherwise the broker responds with `423 Locked`.
+
+E.g. to read the whole topic on startup, also on first use of a consumer group:
+
+```kotlin
+consumer.pollOrThrow()   // Acquires the lease, and creates the offset on first use
+consumer.seekOrThrow(0)  // Rewinds within our own lease
+
+while (true) {
+    val records = consumer.pollOrThrow().records
+    if (records.isEmpty()) break
+    records.forEach { println("Got record ${it.key} (${it.sequence}): ${it.value}") }
+    consumer.commitSyncOrThrow()
+}
+```
+
+#### Releasing the lease
+
+`close()` releases the lease held by the consumer, so another instance (e.g. the replacement pod during a rolling deploy) can acquire it, or seek, immediately instead of waiting for the lease to expire.
+Releasing is best effort: if it fails, the lease expires after `leaseTime`. The lease can also be released explicitly with `release()`/`releaseOrThrow()`.
+
 ## Cleanup / compaction
 Topics can opt in to cleanup with `Topic.deletionPolicy` and `Topic.compactionPolicy`. The default is empty, so nothing is deleted.
 
@@ -211,6 +238,34 @@ Every `cleanup.interval` (default 10 minutes) the broker cleans each topic with 
 - `Compact` removes records that have a newer record with the same key, and tombstones (null payload) older than `tombstoneRetention`. Records younger than `minCompactionLag` are not compacted.
 
 Metrics: `records_deleted{topic,policy="compact"|"delete"}` (counter)
+
+## Dropping a topic
+Everything stored for a topic lives in three tables: `records`, `consumer_offsets` and `consumer_leases`.
+To drop a topic, stop its producers and consumers, then delete from all three in one transaction (e.g. with `psql` as the admin user):
+
+```sql
+begin;
+delete from records          where topic = 'MY_TOPIC';
+delete from consumer_offsets where topic = 'MY_TOPIC';
+delete from consumer_leases  where topic = 'MY_TOPIC';
+commit;
+```
+
+This is intended for two cases only, and is **not** a way to clean up or reset a topic in normal operation (use cleanup policies or seek for that):
+- **Removing a topic:** clean up what is left in the database after the topic is removed from `TopicCatalog`.
+- **Rebuilding a topic:** empty it so that all data can be published again from scratch (e.g. a full reload in a test environment).
+
+The next publish starts the topic again at sequence 1, and consumers get a new offset based on their `InitialOffsetPolicy`.
+Consumers still holding a lease will get `423 Locked` on their next commit/heartbeat since the lease is gone.
+
+## Client protocol version
+The client sends `User-Agent: kafka-light-client/<PROTOCOL_VERSION>` on every request.
+`PROTOCOL_VERSION` (in [Protocol.kt](libs/client/src/main/kotlin/no/kartverket/matrikkel/kafkaclient/Protocol.kt)) is the version of the wire protocol,
+not the artifact version, and is only bumped when the client-broker API changes.
+
+It is informational only and never enforced. The broker logs the `User-Agent` as-is in `UserAgent` (`unknown` if missing),
+and counts requests in `client_requests_total{user_agent}`, which can be used to see whether outdated clients are still in use.
+Only values matching `kafka-light-client/<number>` are used as label; anything else is reported as `unknown`.
 
 ## Running locally
 Starting the broker locally is done by running [RunLocally](apps/broker/src/test/kotlin/no/kartverket/matrikkel/broker/RunLocally.kt).

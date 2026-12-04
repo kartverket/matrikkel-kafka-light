@@ -14,6 +14,9 @@ data class Topic(
     init {
         require(TopicName.isValid(name)) { "Invalid topic name '$name'" }
     }
+    fun hasCleanupPolicy(): Boolean {
+        return compactionPolicy != null || deletionPolicy != null
+    }
 }
 
 @JvmInline

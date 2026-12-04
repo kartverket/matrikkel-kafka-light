@@ -10,6 +10,14 @@ import kotlin.time.Instant
  * have a dependency to the client
  */
 
+/**
+ * Version of the client-broker wire protocol, independent of the artifact version.
+ * Bump this when the wire contract changes. Sent as `User-Agent` and only used for observability.
+ */
+const val PROTOCOL_VERSION = 1
+const val CLIENT_NAME = "kafka-light-client"
+const val USER_AGENT = "$CLIENT_NAME/$PROTOCOL_VERSION"
+
 @Serializable
 data class ErrorResponse(
     val code: String,
@@ -78,10 +86,13 @@ data class CommitResponse(
 data class SeekRequest(
     val consumerGroup: String,
     val sequence: Long,
+    val leaseToken: String? = null,
 )
 
 @Serializable
-class SeekResponse
+data class SeekResponse(
+    val leaseToken: String? = null,
+)
 
 @Serializable
 data class HeartbeatRequest(
@@ -92,6 +103,14 @@ data class HeartbeatRequest(
 data class HeartbeatResponse(
     val leaseToken: String
 )
+
+@Serializable
+data class ReleaseRequest(
+    val leaseToken: String,
+)
+
+@Serializable
+class ReleaseResponse
 
 @Serializable
 data class MetadataResponse(

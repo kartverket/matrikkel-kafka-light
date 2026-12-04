@@ -58,6 +58,7 @@ class MessageProducerTest {
         assertThat(request.method).isEqualTo("POST")
         assertThat(request.path).isEqualTo("/topics/my-topic/publish")
         assertThat(request.getHeader(HttpHeaders.XCorrelationId)).isEqualTo("test-correlation-id")
+        assertThat(request.getHeader(HttpHeaders.UserAgent)).isEqualTo("kafka-light-client/$PROTOCOL_VERSION")
 
         val body = request.responseBody<PublishRequest>()
 

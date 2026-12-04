@@ -11,7 +11,10 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import javax.sql.DataSource
 import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
+import kotlin.time.measureTime
 import kotlin.time.toJavaInstant
 
 object Cleanup {
@@ -21,6 +24,7 @@ object Cleanup {
 
     data class Result(
         val topic: String,
+        val duration: Duration,
         val deletedByCompact: Int,
         val deletedByRetention: Int,
     ) {
@@ -35,11 +39,13 @@ object Cleanup {
         private val dataSource: DataSource,
         private val batchSize: Int = 1000,
         private val clock: Clock = Clock.System,
+        private val batchTimeout: Duration = 5.minutes,
     ) : Service {
         private val log = LoggerFactory.getLogger(Cleanup::class.java)
 
         init {
             require(batchSize > 0) { "batchSize must be positive" }
+            require(batchTimeout.isPositive()) { "batchTimeout must be positive" }
         }
 
         override suspend fun cleanup(topic: Topic): Result {
@@ -50,36 +56,57 @@ object Cleanup {
             var deletedByCompact = 0
             var deletedByRetention = 0
 
-            if (delete != null) {
-                val cutoff = now - delete.retention
-                deletedByRetention = deleteInBatches(topic) { retentionBatch(it, topic, cutoff) }
-            }
-            if (compact != null) {
-                val cutoff = now - compact.minCompactionLag
-                val tombstoneCutoff = now - compact.tombstoneRetention
-                deletedByCompact = deleteInBatches(topic) { compactBatch(it, topic, cutoff, tombstoneCutoff) }
+            val duration = measureTime {
+                if (delete != null) {
+                    val cutoff = now - delete.retention
+                    deletedByRetention = deleteInBatches(topic) { retentionBatch(it, topic, cutoff) }
+                }
+                if (compact != null) {
+                    val cutoff = now - compact.minCompactionLag
+                    val tombstoneCutoff = now - compact.tombstoneRetention
+                    deletedByCompact = deleteInBatches(topic) { compactBatch(it, topic, cutoff, tombstoneCutoff) }
+                }
             }
 
-            val result = Result(topic.name, deletedByCompact, deletedByRetention)
-            if (result.totalDeleted > 0) {
-                log.info(
-                    "Cleanup topic={} deletedByCompact={} deletedByRetention={}",
-                    topic.name, deletedByCompact, deletedByRetention
-                )
-            }
+            val result = Result(topic.name, duration, deletedByCompact, deletedByRetention)
+            log.info("Cleanup complete: {}", result)
+
             return result
         }
 
-        /** Runs batches, each in its own transaction holding only the cleanup lock, until a batch is not full. */
+        /**
+         * Runs batches, each in its own transaction holding only the cleanup lock, until a batch is not full.
+         *
+         * Never waits for the cleanup lock: if another transaction (e.g. another broker instance) is already
+         * cleaning the topic, this run stops and leaves the work to that one. Each batch is bounded by
+         * [batchTimeout], so a slow batch fails and is retried on the next scheduled run instead of running
+         * indefinitely.
+         */
         private suspend fun deleteInBatches(topic: Topic, batch: context(TransactionalSession) (TransactionalSession) -> Int): Int {
             var total = 0
             while (true) {
                 val deleted = dataSource.withTransaction { tx ->
-                    DbMutex.withLock(CleanupLock, topic.name) { batch(tx) }
+                    if (!DbMutex.tryLock(CleanupLock, topic.name)) return@withTransaction null
+                    setStatementTimeout(tx)
+                    batch(tx)
+                }
+
+                if (deleted == null) {
+                    log.warn("Cleanup topic={} skipped: cleanup already running elsewhere", topic.name)
+                    return total
                 }
                 total += deleted
                 if (deleted < batchSize) return total
             }
+        }
+
+        private fun setStatementTimeout(tx: TransactionalSession) {
+            tx.run(
+                queryOf(
+                    "select set_config('statement_timeout', :timeout, true)",
+                    mapOf("timeout" to "${batchTimeout.inWholeMilliseconds}ms"),
+                ).asExecute
+            )
         }
 
         context(_: TransactionalSession)
