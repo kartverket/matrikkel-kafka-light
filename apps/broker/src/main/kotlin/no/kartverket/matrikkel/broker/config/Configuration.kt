@@ -75,7 +75,32 @@ fun sergTopics(): Array<Topic> {
 }
 
 fun fregTopics(): Array<Topic> {
-    return arrayOf()
+    val fregSyncApp = getConfig("AZURE_AD_SERVICE_PRINCIPAL_GRUNNBOK_KAFKA_ADAPTER")
+    val ingestorApp: String = getConfig("AZURE_AD_SERVICE_PRINCIPAL_MATRIKKEL_EKSTERN_DATA_INGESTOR")
+
+    return arrayOf(
+        Topic(
+            name = "FREG_OFFSET",
+            acl = TopicAccessControlList.internalTopicFor(fregSyncApp),
+            leaseTime = 2.minutes,
+            tombstonesAllowed = false,
+            compactionPolicy = CleanupPolicy.Compact(
+                minCompactionLag = 10.minutes
+            ),
+        ),
+        Topic(
+            name = "FREG_PERSON",
+            acl = TopicAccessControlList(
+                publishIdentities = setOf(fregSyncApp),
+                consumeIdentities = setOf(ingestorApp),
+            ),
+            leaseTime = 2.minutes,
+            tombstonesAllowed = true,
+            compactionPolicy = CleanupPolicy.Compact(
+                minCompactionLag = 10.minutes,
+            ),
+        ),
+    )
 }
 
 fun brregTopics(): Array<Topic> {
