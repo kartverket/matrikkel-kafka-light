@@ -45,6 +45,8 @@ spec:
         - application: matrikkel-brreg-datalast-job-skipjob
         - application: matrikkel-brukeradmin
           namespace: mat-brukeradmin-prod
+        - application: dsf-kafka-adapter
+          namespace: grunnbok-prod
 
   databases:
     - name: matrikkel-kafka-light
