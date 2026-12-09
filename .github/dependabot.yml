@@ -11,6 +11,12 @@ updates:
     directory: ".github/workflows"
     schedule:
       interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Europe/Oslo"
+    groups:
+      github-actions-patch:
+        update-types: ["patch"]
     cooldown:
       exclude: # ikke cooldown for interne pakker
         - "kartverket/*"
@@ -18,6 +24,11 @@ updates:
     directory: "/"
     schedule:
       interval: "daily"
+      time: "06:00"
+      timezone: "Europe/Oslo"
+    groups:
+      gradle-patch:
+        update-types: ["patch"]
     cooldown:
       exclude: # ikke cooldown for interne pakker
         - "no.kartverket.*:*"
@@ -27,7 +38,12 @@ updates:
     registries:
       - dhi
     schedule:
-      interval: "weekly"
+      interval: "daily"
+      time: "06:00"
+      timezone: "Europe/Oslo"
+    groups:
+      docker-patch:
+        update-types: ["patch"]
     ignore:
       - dependency-name: "eclipse-temurin"
         update-types: ["version-update:semver-major"]
