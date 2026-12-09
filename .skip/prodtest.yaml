@@ -44,6 +44,8 @@ spec:
           namespace: mat-brukeradmin-prod
         - application: dsf-kafka-adapter
           namespace: grunnbok-syntest
+        - application: dsf-kafka-adapter-entra-id-reg
+          namespace: grunnbok-syntest
 
   databases:
     - name: matrikkel-kafka-light
