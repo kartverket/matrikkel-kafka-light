@@ -39,6 +39,7 @@ spec:
   accessPolicy:
     inbound:
       rules:
+        - application: matrikkel-brreg-sync
         - application: matrikkel-ekstern-data-ingestor
         - application: matrikkel-brukeradmin
           namespace: mat-brukeradmin-prod
@@ -67,9 +68,9 @@ spec:
     - name: AZURE_AD_SERVICE_PRINCIPAL_MATRIKKEL_SERG_SYNC
       value: "dummy-value"
     - name: AZURE_AD_SERVICE_PRINCIPAL_MATRIKKEL_BRREG_SYNC
-      value: "dummy-value"
+      value: "1f687f3f-e399-4e12-b396-a971e2a1cf02"
     - name: AZURE_AD_SERVICE_PRINCIPAL_MATRIKKEL_BRREG_DATALAST_JOB
-      value: "dummy-value"
+      value: "f8d885c4-b9e4-4384-9666-d831fc39f805"
     - name: AZURE_AD_SERVICE_PRINCIPAL_MATRIKKEL_BRUKERADMIN
       value: "456a8980-7f0f-4dbb-9481-7444537bb46b"
     - name: AZURE_AD_SERVICE_PRINCIPAL_GRUNNBOK_KAFKA_ADAPTER
