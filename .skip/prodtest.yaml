@@ -40,6 +40,7 @@ spec:
     inbound:
       rules:
         - application: matrikkel-brreg-sync
+        - application: matrikkel-brreg-datalast-job-skipjob
         - application: matrikkel-ekstern-data-ingestor
         - application: matrikkel-brukeradmin
           namespace: mat-brukeradmin-prod
