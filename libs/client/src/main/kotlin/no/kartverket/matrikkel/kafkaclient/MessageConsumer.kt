@@ -122,6 +122,10 @@ interface MessageConsumer<TKey, TValue> : Closeable {
 
             this.leaseToken = responseBody.leaseToken
             this.uncommittedSequence = records.lastOrNull()?.sequence ?: this.uncommittedSequence
+            
+            if (records.isEmpty()) {
+                delay(timeout ?: config.timeout)
+            }
 
             return ConsumerRecords(topic = config.topic, records = records)
         }
