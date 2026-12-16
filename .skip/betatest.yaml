@@ -59,7 +59,7 @@ spec:
     - name: DB_ADMIN_PASSWORD
       gsmSecretName: "betatest-matrikkel-kafka-light-db-admin-password"
     - name: AZURE_AD_SERVICE_PRINCIPAL_MATRIKKEL_EKSTERN_DATA_INGESTOR
-      value: "dummy-value"
+      value: "205565d5-5350-4e99-809a-1c05d2f4e763"
     - name: AZURE_AD_SERVICE_PRINCIPAL_MATRIKKEL_SERG_SYNC
       value: "dummy-value"
     - name: AZURE_AD_SERVICE_PRINCIPAL_MATRIKKEL_BRREG_SYNC
