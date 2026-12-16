@@ -47,6 +47,8 @@ spec:
           namespace: mat-brukeradmin-prod
         - application: dsf-kafka-adapter
           namespace: grunnbok-prod
+        - application: dsf-kafka-adapter-entra-id-reg
+          namespace: grunnbok-prod
 
   databases:
     - name: matrikkel-kafka-light
@@ -74,4 +76,4 @@ spec:
     - name: AZURE_AD_SERVICE_PRINCIPAL_MATRIKKEL_BRUKERADMIN
       value: "456a8980-7f0f-4dbb-9481-7444537bb46b"
     - name: AZURE_AD_SERVICE_PRINCIPAL_GRUNNBOK_KAFKA_ADAPTER
-      value: "dummy-value"
+      value: "07ebf76e-b351-4290-ae55-dc569c69beef"
